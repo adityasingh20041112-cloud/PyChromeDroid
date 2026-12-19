@@ -10,43 +10,43 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.remember
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import com.app.pychromedroid.service.AutomationService
+import com.app.pychromedroid.storage.ExtensionRepository
+import com.app.pychromedroid.storage.ScriptRepository
 import com.app.pychromedroid.ui.screens.WorkspaceScreen
 import com.app.pychromedroid.ui.theme.PyChromeDroidTheme
 
 class MainActivity : ComponentActivity() {
 
     private var serviceConnection: ServiceConnection? = null
-    private var automationService: AutomationService? = null
+    private val automationServiceState = mutableStateOf<AutomationService?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bindToService()
+
         setContent {
             PyChromeDroidTheme {
                 Surface(
-                    modifier = androidx.compose.ui.Modifier.fillMaxSize(),
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.background
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
                 ) {
-                    val serviceState = remember { androidx.compose.runtime.mutableStateOf<AutomationService?>(null) }
-                    
-                    if (automationService == null) {
-                        bindToService()
-                        serviceState.value = automationService
+                    val service = automationServiceState.value
+                    if (service != null) {
+                        WorkspaceScreen(service = service)
                     } else {
-                        serviceState.value = automationService
-                    }
-                    
-                    if (serviceState.value != null) {
-                        WorkspaceScreen(service = serviceState.value!!)
-                    } else {
-                        androidx.compose.material3.Text(
+                        Text(
                             text = "Connecting to automation service...",
-                            style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                            modifier = androidx.compose.ui.Modifier
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier
                                 .fillMaxSize()
-                                .wrapContentSize(align = androidx.compose.ui.Alignment.Center)
+                                .wrapContentSize(align = Alignment.Center)
                         )
                     }
                 }
@@ -59,19 +59,17 @@ class MainActivity : ComponentActivity() {
         serviceConnection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 val service = (binder as AutomationService.LocalBinder).getService()
-                automationService = service
-                // Initialize repositories
-                service.scriptRepository = com.app.pychromedroid.storage.ScriptRepository(this@MainActivity)
-                service.extensionRepository = com.app.pychromedroid.storage.ExtensionRepository(this@MainActivity)
-                // Recompose will pick up the service
+                service.scriptRepository = ScriptRepository(this@MainActivity)
+                service.extensionRepository = ExtensionRepository(this@MainActivity)
+                automationServiceState.value = service
             }
 
             override fun onServiceDisconnected(name: ComponentName) {
-                automationService = null
+                automationServiceState.value = null
             }
         }
-        bindService(intent, serviceConnection!!, Context.BIND_AUTO_CREATE)
         startService(intent)
+        bindService(intent, serviceConnection!!, Context.BIND_AUTO_CREATE)
     }
 
     override fun onDestroy() {
