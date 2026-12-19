@@ -8,7 +8,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -16,8 +16,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-33 build-tools;33.0.2 ndk;25.2.9519653'
-          accept-android-sdk-licenses: true
+          packages: 'platforms;android-33 build-tools;33.0.2'
 
       - name: Make gradlew executable
         run: chmod +x gradlew || true
