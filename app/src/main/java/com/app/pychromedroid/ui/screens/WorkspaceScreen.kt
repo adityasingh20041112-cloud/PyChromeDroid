@@ -69,6 +69,7 @@ fun WorkspaceScreen(
     val processManager = service.processManager
     val logs by processManager.logs.collectAsState()
     val isRootfsReady by processManager.isRootfsReady.collectAsState()
+    val rootfsError by processManager.rootfsError.collectAsState()
     val isCdpReady by service.cdpMonitor.isReady.collectAsState()
 
     val activeTab = remember { mutableStateOf(0) } // 0: Browser, 1: Scripts, 2: Extensions, 3: Logs
@@ -120,7 +121,7 @@ fun WorkspaceScreen(
                 .weight(1f)
         ) {
             when (activeTab.value) {
-                0 -> BrowserTab(processManager, extRepo, isRootfsReady, isCdpReady)
+                0 -> BrowserTab(processManager, extRepo, isRootfsReady, rootfsError, isCdpReady)
                 1 -> ScriptsTab(scriptRepo, scriptCode, selectedScript, service, isRootfsReady) {
                     activeTab.value = 3
                 }
@@ -146,10 +147,10 @@ fun WorkspaceScreen(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = if (isCdpReady) "CDP: ON" else if (isRootfsReady) "Ready" else "Extracting...",
+                text = rootfsError ?: if (isCdpReady) "CDP: ON" else if (isRootfsReady) "Ready" else "Extracting...",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isCdpReady) Color(0xFF7EE787) else Color(0xFFD29922)
+                color = if (rootfsError != null) Color(0xFFFF7B72) else if (isCdpReady) Color(0xFF7EE787) else Color(0xFFD29922)
             )
         }
     }
@@ -187,6 +188,7 @@ fun BrowserTab(
     processManager: ProcessManager,
     extRepo: ExtensionRepository,
     isRootfsReady: Boolean,
+    rootfsError: String?,
     isCdpReady: Boolean
 ) {
     val isRunning by processManager.isBrowserRunning.collectAsState()
@@ -223,6 +225,7 @@ fun BrowserTab(
             ) {
                 Text(
                     text = when {
+                        rootfsError != null -> rootfsError
                         !isRootfsReady -> "Extracting..."
                         isCdpReady -> "Browser Active"
                         isRunning -> "Starting..."
