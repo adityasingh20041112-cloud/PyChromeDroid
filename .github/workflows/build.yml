@@ -33,7 +33,8 @@ jobs:
           TALLOC_DEB=$(curl -sL https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/ | grep -oE 'libtalloc_[^"]+aarch64\.deb' | head -n1)
           wget -qO talloc.deb "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/$TALLOC_DEB"
           dpkg-deb -x talloc.deb talloc_tmp
-          cp talloc_tmp/data/data/com.termux/files/usr/lib/libtalloc.so* app/src/main/jniLibs/arm64-v8a/libtalloc.so
+          TALLOC_FILE=$(find talloc_tmp -name 'libtalloc.so.*' -type f | head -n1)
+          cp "$TALLOC_FILE" app/src/main/jniLibs/arm64-v8a/libtalloc.so
           patchelf --replace-needed libtalloc.so.2 libtalloc.so app/src/main/jniLibs/arm64-v8a/libproot.so
           rm -rf proot.deb proot_tmp talloc.deb talloc_tmp
 
