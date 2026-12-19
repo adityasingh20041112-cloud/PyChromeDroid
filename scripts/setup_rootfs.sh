@@ -26,20 +26,13 @@ curl -L "$ALPINE_URL" | tar -xz -C "$ROOTFS_DIR"
 echo "nameserver 8.8.8.8" > "$ROOTFS_DIR/etc/resolv.conf"
 echo "nameserver 1.1.1.1" >> "$ROOTFS_DIR/etc/resolv.conf"
 
-# Copy qemu for cross-architecture chroot if needed
+# Note: On modern Ubuntu/Debian with qemu-user-binfmt, binfmt_misc handles aarch64 chroot automatically.
 ARCH=$(uname -m)
-if [ "$ARCH" != "aarch64" ]; then
-    echo "[2/6] Setting up QEMU user-mode emulation for cross-compile..."
-    if [ -f /usr/bin/qemu-aarch64-static ]; then
-        cp /usr/bin/qemu-aarch64-static "$ROOTFS_DIR/usr/bin/"
-    else
-        echo "WARNING: qemu-aarch64-static not found. Install qemu-user-static for cross-build."
-        echo "  Ubuntu/Debian: apt install qemu-user-static"
-        echo "  Arch: pacman -S qemu-user-static"
-        echo "  Fedora: dnf install qemu-user-static"
-    fi
+if [ "$ARCH" != "aarch64" ] && [ -f /usr/bin/qemu-aarch64-static ]; then
+    echo "[2/6] Copying qemu-aarch64-static..."
+    cp /usr/bin/qemu-aarch64-static "$ROOTFS_DIR/usr/bin/"
 else
-    echo "[2/6] Native ARM64 build - no QEMU needed"
+    echo "[2/6] Architecture: $ARCH (using native or binfmt_misc)"
 fi
 
 # Install packages inside chroot
@@ -55,6 +48,7 @@ chroot "$ROOTFS_DIR" /bin/sh -c "
         py3-websockets \
         py3-requests \
         py3-pillow \
+        py3-greenlet \
         ttf-dejavu \
         ttf-freefont \
         fontconfig \
@@ -62,7 +56,6 @@ chroot "$ROOTFS_DIR" /bin/sh -c "
         freetype \
         harfbuzz \
         mesa-dri-gallium \
-        mesa-gallium \
         libdrm \
         libx11 \
         libxcb \
@@ -77,15 +70,10 @@ chroot "$ROOTFS_DIR" /bin/sh -c "
     echo 'Packages installed successfully'
 "
 
-# Install Python packages
-echo "[4/6] Installing Python packages..."
+# Install Python packages (websockets, requests, pillow, greenlet already installed via apk)
+echo "[4/6] Installing Playwright..."
 chroot "$ROOTFS_DIR" /bin/sh -c "
-    pip3 install --no-cache-dir --break-system-packages \
-        playwright==1.40.0 \
-        websockets==12.0 \
-        requests==2.31.0 \
-        pillow==10.0.0 \
-        && \
+    pip3 install --no-cache-dir --break-system-packages playwright==1.40.0 && \
     echo 'Python packages installed successfully'
 "
 
