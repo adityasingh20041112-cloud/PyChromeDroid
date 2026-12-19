@@ -73,7 +73,7 @@ chroot "$ROOTFS_DIR" /bin/sh -c "
 # Install Python packages (websockets, requests, pillow, greenlet already installed via apk)
 echo "[4/6] Installing Playwright..."
 chroot "$ROOTFS_DIR" /bin/sh -c "
-    pip3 install --no-cache-dir --break-system-packages playwright==1.40.0 && \
+    pip3 install --no-cache-dir --break-system-packages playwright && \
     echo 'Python packages installed successfully'
 "
 
