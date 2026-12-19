@@ -1,110 +1,122 @@
 package com.app.pychromedroid.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.spacer
-import androidx.compose.foundation.layout.weight
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsStateWithLifecycle
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.app.pychromedroid.service.AutomationService
+import com.app.pychromedroid.service.ProcessManager
+import com.app.pychromedroid.storage.ExtensionRepository
+import com.app.pychromedroid.storage.ScriptRepository
 import com.app.pychromedroid.ui.components.ConsolePanel
 import com.app.pychromedroid.ui.components.SimpleCodeEditor
 import com.app.pychromedroid.ui.components.VncSurfaceView
-import kotlinx.coroutines.flow.StateFlow
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Web
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 @Composable
 fun WorkspaceScreen(
     service: AutomationService,
-    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier
+    modifier: Modifier = Modifier
 ) {
     val processManager = service.processManager
-    val logs by processManager.logs.collectAsStateWithLifecycle(initialValue = emptyList())
-    
+    val logHistory = remember { mutableListOf<String>() }
+    val latestLog by processManager.logs.collectAsState(initial = "")
+    LaunchedEffect(latestLog) {
+        if (latestLog.isNotEmpty()) {
+            logHistory.add(latestLog)
+        }
+    }
+
     val activeTab = remember { mutableStateOf(0) } // 0: Browser, 1: Scripts, 2: Extensions, 3: Console
     val scriptCode = remember { mutableStateOf("") }
     val selectedScript = remember { mutableStateOf<String?>(null) }
-    val extensionName = remember { mutableStateOf("") }
 
     val scriptRepo = service.scriptRepository ?: return
     val extRepo = service.extensionRepository ?: return
 
-    // Refresh scripts on first load
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         scriptRepo.refresh()
         extRepo.refresh()
     }
 
-    Column(modifier = modifier.fillMaxSize().background(Color(0xFF0D1117))) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF0D1117))
+    ) {
         // Top Tab Bar
         Row(
-            modifier = androidx.compose.ui.Modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
                 .background(Color(0xFF161B22))
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            tabButton("Browser", 0, activeTab, Web)
-            tabButton("Scripts", 1, activeTab, Code)
-            tabButton("Extensions", 2, activeTab, Extension)
-            tabButton("Console", 3, activeTab, Terminal)
+            TabButton("Browser", 0, activeTab, Icons.Default.PlayArrow, Modifier.weight(1f))
+            TabButton("Scripts", 1, activeTab, Icons.Default.List, Modifier.weight(1f))
+            TabButton("Ext", 2, activeTab, Icons.Default.Settings, Modifier.weight(1f))
+            TabButton("Logs", 3, activeTab, Icons.Default.Info, Modifier.weight(1f))
         }
 
         // Content Area
-        androidx.compose.foundation.layout.Box(modifier = androidx.compose.ui.Modifier
-            .fillMaxSize()
-            .weight(1f)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
             when (activeTab.value) {
-                0 -> BrowserTab(service, processManager)
+                0 -> BrowserTab(processManager, extRepo)
                 1 -> ScriptsTab(scriptRepo, scriptCode, selectedScript, service)
-                2 -> ExtensionsTab(extRepo, extensionName)
-                3 -> ConsoleTab(logs)
+                2 -> ExtensionsTab(extRepo)
+                3 -> ConsoleTab(logHistory.toList())
             }
         }
 
         // Status bar
         Row(
-            modifier = androidx.compose.ui.Modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
                 .background(Color(0xFF161B22))
@@ -121,93 +133,85 @@ fun WorkspaceScreen(
 }
 
 @Composable
-fun tabButton(
+fun TabButton(
     label: String,
     index: Int,
-    activeTab: androidx.compose.runtime.MutableState<Int>,
-    icon: ImageVector
+    activeTab: MutableState<Int>,
+    icon: ImageVector,
+    modifier: Modifier = Modifier
 ) {
     val isActive = activeTab.value == index
-    androidx.compose.material3.TextButton(
+    TextButton(
         onClick = { activeTab.value = index },
-        modifier = androidx.compose.ui.Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .weight(1f),
-        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+        modifier = modifier.height(36.dp),
+        colors = ButtonDefaults.textButtonColors(
             containerColor = if (isActive) Color(0xFF21262D) else Color.Transparent,
             contentColor = if (isActive) Color.White else Color.Gray
         )
     ) {
         Row(
-            modifier = androidx.compose.ui.Modifier.padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, contentDescription = null, tint = if (isActive) Color.White else Color.Gray)
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
 
 @Composable
 fun BrowserTab(
-    service: AutomationService,
-    processManager: com.app.pychromedroid.service.ProcessManager
+    processManager: ProcessManager,
+    extRepo: ExtensionRepository
 ) {
     val isRunning = remember { mutableStateOf(false) }
-    val extPaths = remember { mutableStateOf<List<String>>(emptyList()) }
 
-    androidx.compose.foundation.layout.Column(
-        modifier = androidx.compose.ui.Modifier
+    Column(
+        modifier = Modifier
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        // Browser Surface
-        androidx.compose.ui.viewinterop.AndroidView(
-            modifier = androidx.compose.ui.Modifier
-                .fillMaxSize()
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
                 .weight(1f)
                 .background(Color.Black),
             factory = { ctx ->
                 VncSurfaceView(ctx).apply {
-                    setTouchListener { x, y, action ->
-                        // Touch events are handled inside VncSurfaceView
-                    }
+                    setTouchListener { _, _, _ -> }
                 }
             }
         )
 
-        // Control buttons
         Row(
-            modifier = androidx.compose.ui.Modifier
+            modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            androidx.compose.material3.FilledButton(
+            Button(
                 onClick = {
                     if (!isRunning.value) {
-                        processManager.startBrowser(extPaths.value)
+                        processManager.startBrowser(extRepo.getExtensionPathsInRootfs())
                         isRunning.value = true
                     }
                 },
-                modifier = androidx.compose.ui.Modifier.weight(1f),
-                colors = androidx.compose.material3.ButtonDefaults.filledButtonColors(
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
                     containerColor = if (isRunning.value) Color.Gray else Color(0xFF238636)
                 )
             ) {
-                Text(if (isRunning.value) "Browser Running" else "Start Browser", fontWeight = FontWeight.Bold)
+                Text(if (isRunning.value) "Running" else "Start Browser", fontWeight = FontWeight.Bold)
             }
-            androidx.compose.material3.FilledButton(
+            Button(
                 onClick = {
                     if (isRunning.value) {
                         processManager.stopBrowser()
                         isRunning.value = false
                     }
                 },
-                modifier = androidx.compose.ui.Modifier.weight(1f),
-                colors = androidx.compose.material3.ButtonDefaults.filledButtonColors(containerColor = Color(0xFFDA3633))
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDA3633))
             ) {
                 Text("Stop Browser", fontWeight = FontWeight.Bold)
             }
@@ -217,63 +221,84 @@ fun BrowserTab(
 
 @Composable
 fun ScriptsTab(
-    scriptRepo: com.app.pychromedroid.storage.ScriptRepository,
-    scriptCode: androidx.compose.runtime.MutableState<String>,
-    selectedScript: androidx.compose.runtime.MutableState<String?>,
+    scriptRepo: ScriptRepository,
+    scriptCode: MutableState<String>,
+    selectedScript: MutableState<String?>,
     service: AutomationService
 ) {
-    val scripts by scriptRepo.scripts.collectAsStateWithLifecycle(initialValue = emptyList())
-    val context = LocalContext.current
+    val scripts by scriptRepo.scripts.collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
 
-    Column(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
-        Row(modifier = androidx.compose.ui.Modifier.fillMaxWidth().weight(1f)) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
             // Script List
             Card(
-                modifier = androidx.compose.ui.Modifier
-                    .fillMaxWidth()
+                modifier = Modifier
                     .weight(0.4f)
-                    .height(0.dp)
+                    .fillMaxSize()
                     .padding(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF161B22)
-                )
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22))
             ) {
-                Column(modifier = androidx.compose.ui.Modifier.fillMaxSize().padding(12.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp)
+                ) {
                     Row(
-                        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Scripts", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        androidx.compose.material3.IconButton(
-                            onClick = { /* New script dialog */ }
-                        ) {
-                            Icon(Add, contentDescription = "New Script", tint = Color.White)
+                        IconButton(onClick = {
+                            scope.launch {
+                                val newName = "script_${scripts.size + 1}.py"
+                                scriptRepo.saveScript(newName, "# New PyChromeDroid script\n")
+                                selectedScript.value = newName
+                                scriptCode.value = "# New PyChromeDroid script\n"
+                            }
+                        }) {
+                            Icon(Icons.Default.Add, contentDescription = "New Script", tint = Color.White)
                         }
                     }
-                    androidx.compose.foundation.layout.Column(
-                        modifier = androidx.compose.ui.Modifier
+                    Column(
+                        modifier = Modifier
                             .fillMaxSize()
                             .padding(top = 12.dp)
                     ) {
                         scripts.forEach { scriptFile ->
                             val isSelected = selectedScript.value == scriptFile.name
                             Row(
-                                modifier = androidx.compose.ui.Modifier
+                                modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 8.dp)
                                     .background(if (isSelected) Color(0xFF21262D) else Color.Transparent)
-                                    .fillMaxWidth(),
-                                onClick = {
-                                    selectedScript.value = scriptFile.name
-                                    scriptCode.value = scriptFile.readText()
-                                }
+                                    .clickable {
+                                        selectedScript.value = scriptFile.name
+                                        scriptCode.value = scriptFile.readText()
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Description, contentDescription = null, tint = Color.Gray)
-                                Text(scriptFile.name, color = Color.White, fontSize = 13.sp, modifier = androidx.compose.ui.Modifier.padding(start = 8.dp))
+                                Icon(Icons.Default.List, contentDescription = null, tint = Color.Gray)
+                                Text(
+                                    scriptFile.name,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
                             }
                         }
                         if (scripts.isEmpty()) {
-                            Text("No scripts yet. Tap + to create one.", color = Color.Gray, fontSize = 13.sp, modifier = androidx.compose.ui.Modifier.padding(top = 16.dp))
+                            Text(
+                                "No scripts yet. Tap + to create one.",
+                                color = Color.Gray,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 16.dp)
+                            )
                         }
                     }
                 }
@@ -281,48 +306,55 @@ fun ScriptsTab(
 
             // Editor
             Card(
-                modifier = androidx.compose.ui.Modifier
-                    .fillMaxWidth()
+                modifier = Modifier
                     .weight(0.6f)
-                    .height(0.dp)
+                    .fillMaxSize()
                     .padding(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color(0xFF161B22)
-                )
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22))
             ) {
-                Column(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
                     Row(
-                        modifier = androidx.compose.ui.Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(selectedScript.value ?: "No script selected", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            selectedScript.value ?: "No script selected",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.FilledButton(
+                            Button(
                                 onClick = {
                                     selectedScript.value?.let { name ->
-                                        scriptRepo.saveScript(name, scriptCode.value)
+                                        scope.launch {
+                                            scriptRepo.saveScript(name, scriptCode.value)
+                                        }
                                     }
                                 },
-                                colors = androidx.compose.material3.ButtonDefaults.filledButtonColors(containerColor = Color(0xFF238636))
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636))
                             ) {
-                                Icon(Save, contentDescription = null)
+                                Icon(Icons.Default.Check, contentDescription = null)
                                 Text("Save")
                             }
-                            androidx.compose.material3.FilledButton(
+                            Button(
                                 onClick = {
                                     service.processManager.runPythonScript(scriptCode.value)
                                 },
-                                colors = androidx.compose.material3.ButtonDefaults.filledButtonColors(containerColor = Color(0xFFD29922))
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD29922))
                             ) {
-                                Icon(PlayArrow, contentDescription = null)
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
                                 Text("Run")
                             }
                         }
                     }
                     SimpleCodeEditor(
                         code = scriptCode.value,
-                        onCodeChange = scriptCode::setValue,
-                        modifier = androidx.compose.ui.Modifier
+                        onCodeChange = { scriptCode.value = it },
+                        modifier = Modifier
                             .fillMaxSize()
                             .padding(12.dp)
                     )
@@ -333,54 +365,66 @@ fun ScriptsTab(
 }
 
 @Composable
-fun ExtensionsTab(
-    extRepo: com.app.pychromedroid.storage.ExtensionRepository,
-    extensionName: androidx.compose.runtime.MutableState<String>
-) {
-    val extensions by extRepo.extensions.collectAsStateWithLifecycle(initialValue = emptyList())
+fun ExtensionsTab(extRepo: ExtensionRepository) {
+    val extensions by extRepo.extensions.collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
 
-    Column(modifier = androidx.compose.ui.Modifier.fillMaxSize().padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
         Row(
-            modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Chrome Extensions", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            androidx.compose.material3.FilledButton(
-                onClick = { /* Pick extension folder */ }
-            ) {
-                Icon(Add, contentDescription = null)
+            Button(onClick = { /* Folder picker hook */ }) {
+                Icon(Icons.Default.Add, contentDescription = null)
                 Text("Load Extension")
             }
         }
-        spacer(size = androidx.compose.ui.unit.DpSize(0.dp, 16.dp))
-        
+        Spacer(modifier = Modifier.height(16.dp))
+
         if (extensions.isEmpty()) {
-            Text("No extensions loaded. Tap 'Load Extension' to add an unpacked Chrome extension folder.", color = Color.Gray, modifier = androidx.compose.ui.Modifier.padding(top = 16.dp))
+            Text(
+                "No extensions loaded. Tap 'Load Extension' to add an unpacked Chrome extension folder.",
+                color = Color.Gray,
+                modifier = Modifier.padding(top = 16.dp)
+            )
         } else {
-            androidx.compose.foundation.layout.Column(modifier = androidx.compose.ui.Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
                 extensions.forEach { extDir ->
                     Card(
-                        modifier = androidx.compose.ui.Modifier
+                        modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp),
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22))
                     ) {
                         Row(
-                            modifier = androidx.compose.ui.Modifier.fillMaxWidth().padding(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Extension, contentDescription = null, tint = Color(0xFF58A6FF))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFF58A6FF))
                                 Column {
                                     Text(extDir.name, color = Color.White, fontWeight = FontWeight.Medium)
                                     Text("Loaded in browser profile", color = Color.Gray, fontSize = 12.sp)
                                 }
                             }
-                            androidx.compose.material3.IconButton(
-                                onClick = { extRepo.deleteExtension(extDir.name) }
-                            ) {
-                                Icon(Delete, contentDescription = "Remove", tint = Color.Gray)
+                            IconButton(onClick = {
+                                scope.launch {
+                                    extRepo.deleteExtension(extDir.name)
+                                }
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color.Gray)
                             }
                         }
                     }
@@ -392,11 +436,9 @@ fun ExtensionsTab(
 
 @Composable
 fun ConsoleTab(logs: List<String>) {
-    val logFlow = remember { 
-        kotlinx.coroutines.flow.MutableStateFlow(logs) 
-    }
-    androidx.compose.runtime.LaunchedEffect(logs) {
+    val logFlow = remember { MutableStateFlow(logs) }
+    LaunchedEffect(logs) {
         logFlow.value = logs
     }
-    ConsolePanel(logFlow, modifier = androidx.compose.ui.Modifier.fillMaxSize())
+    ConsolePanel(logFlow, modifier = Modifier.fillMaxSize())
 }

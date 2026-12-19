@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.net.URL
-import kotlin.Result.runCatching
 
 class CdpClientMonitor(private val port: Int = 9222) {
     private val _isReady = MutableStateFlow(false)

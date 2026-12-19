@@ -11,7 +11,6 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
-import kotlin.Result.runCatching
 
 class ProcessManager(private val context: Context) {
 
