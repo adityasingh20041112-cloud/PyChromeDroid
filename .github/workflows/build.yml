@@ -31,7 +31,7 @@ jobs:
 
       - name: Build rootfs-arm64.tar.gz
         run: |
-          sudo apt-get update && sudo apt-get install -y qemu-user-static
+          sudo apt-get update && sudo apt-get install -y qemu-user-binfmt
           cd scripts
           chmod +x setup_rootfs.sh
           sudo ./setup_rootfs.sh
