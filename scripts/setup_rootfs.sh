@@ -93,6 +93,7 @@ fi
 echo "[6/6] Packaging rootfs tarball..."
 mkdir -p "$(dirname "$OUT_TAR")"
 tar -czf "$OUT_TAR" -C "$ROOTFS_DIR" .
+rm -rf "$ROOTFS_DIR"
 
 # Verify
 SIZE=$(du -h "$OUT_TAR" | cut -f1)
