@@ -29,6 +29,9 @@ class ProcessManager(private val context: Context) {
     private val _isRootfsReady = MutableStateFlow(false)
     val isRootfsReady = _isRootfsReady.asStateFlow()
 
+    private val _rootfsError = MutableStateFlow<String?>(null)
+    val rootfsError = _rootfsError.asStateFlow()
+
     private val _isBrowserRunning = MutableStateFlow(false)
     val isBrowserRunning = _isBrowserRunning.asStateFlow()
 
@@ -58,7 +61,8 @@ class ProcessManager(private val context: Context) {
 
         val assetStream = runCatching { context.assets.open("rootfs-arm64.tar.gz") }.getOrNull()
         if (assetStream == null) {
-            appendLog("[ERROR] rootfs-arm64.tar.gz not found in APK assets!")
+            _rootfsError.value = "Missing rootfs"
+            appendLog("[ERROR] rootfs-arm64.tar.gz not found in APK assets! Download the full ~300 MB APK from GitHub Releases.")
             return@withContext
         }
 
@@ -98,6 +102,7 @@ class ProcessManager(private val context: Context) {
                 }
             }
             copyBundledSdk()
+            copyBundledSampleExtensions()
             File(rootfsDir, "root/extensions").mkdirs()
             File(rootfsDir, "root/scripts").mkdirs()
             File(rootfsDir, "root/profile").mkdirs()
@@ -116,6 +121,24 @@ class ProcessManager(private val context: Context) {
         for (name in files) {
             context.assets.open("sdk/pychromedroid/$name").use { inp ->
                 File(sdkDest, name).outputStream().use { out -> inp.copyTo(out) }
+            }
+        }
+    }
+
+    private fun copyBundledSampleExtensions() {
+        val extNames = context.assets.list("sample_extensions") ?: return
+        val appExtBase = File(context.filesDir, "extensions").apply { mkdirs() }
+        val rootfsExtBase = getRootfsExtensionsDir()
+        for (extName in extNames) {
+            val files = context.assets.list("sample_extensions/$extName") ?: continue
+            val appDest = File(appExtBase, extName).apply { mkdirs() }
+            val rootfsDest = File(rootfsExtBase, extName).apply { mkdirs() }
+            for (fileName in files) {
+                context.assets.open("sample_extensions/$extName/$fileName").use { inp ->
+                    val bytes = inp.readBytes()
+                    File(appDest, fileName).writeBytes(bytes)
+                    File(rootfsDest, fileName).writeBytes(bytes)
+                }
             }
         }
     }
