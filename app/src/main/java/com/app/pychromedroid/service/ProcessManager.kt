@@ -59,10 +59,26 @@ class ProcessManager(private val context: Context) {
             return@withContext
         }
 
-        val assetStream = runCatching { context.assets.open("rootfs-arm64.tar.gz") }.getOrNull()
+        // Try to find rootfs archive - first .tar.gz, then fallback to .tar
+        var assetStream: InputStream? = null
+        var archiveName = "rootfs-arm64.tar.gz"
+
+        // Check for .tar.gz first (GitHub Actions build output)
+        try {
+            assetStream = runCatching { context.assets.open(archiveName) }.getOrNull()
+        } catch {}
+
+        // Fallback to .tar (uncompressed, ~750MB as built locally)
+        if (assetStream == null) {
+            archiveName = "rootfs-arm64.tar"
+            try {
+                assetStream = runCatching { context.assets.open(archiveName) }.getOrNull()
+            } catch {}
+        }
+
         if (assetStream == null) {
             _rootfsError.value = "Missing rootfs"
-            appendLog("[ERROR] rootfs-arm64.tar.gz not found in APK assets! Download the full ~300 MB APK from GitHub Releases.")
+            appendLog("[ERROR] rootfs archive not found in APK assets! Expected 'rootfs-arm64.tar.gz' or 'rootfs-arm64.tar'.")
             return@withContext
         }
 
@@ -71,38 +87,33 @@ class ProcessManager(private val context: Context) {
         rootfsDir.mkdirs()
 
         try {
-            assetStream.use { raw ->
-                GzipCompressorInputStream(raw).use { gz ->
-                    TarArchiveInputStream(gz).use { tar ->
-                        var entry = tar.nextTarEntry
-                        while (entry != null) {
-                            val outFile = File(rootfsDir, entry.name)
-                            if (entry.isDirectory) {
-                                outFile.mkdirs()
-                            } else if (entry.isSymbolicLink) {
-                                outFile.parentFile?.mkdirs()
-                                if (outFile.exists()) outFile.delete()
-                                runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
-                            } else if (entry.isLink) {
-                                val target = File(rootfsDir, entry.linkName)
-                                outFile.parentFile?.mkdirs()
-                                if (target.exists()) {
-                                    runCatching { Os.link(target.absolutePath, outFile.absolutePath) }
-                                }
-                            } else {
-                                outFile.parentFile?.mkdirs()
-                                FileOutputStream(outFile).use { out -> tar.copyTo(out) }
-                                if ((entry.mode and 0b001_000_000) != 0) {
-                                    outFile.setExecutable(true, false)
-                                }
-                            }
-                            entry = tar.nextTarEntry
+            // Determine if file is gzipped by checking the archive name
+            val fileName = archiveName.lowercase()
+            if (fileName.endsWith(".tar.gz")) {
+                // Gzipped tarball
+                assetStream.use { raw ->
+                    GzipCompressorInputStream(raw).use { gz ->
+                        TarArchiveInputStream(gz).use { tar ->
+                            _extractTarEntries(tar, rootfsDir)
                         }
                     }
                 }
+            } else if (fileName.endsWith(".tar")) {
+                // Plain tarball
+                assetStream.use { raw ->
+                    TarArchiveInputStream(raw).use { tar ->
+                        _extractTarEntries(tar, rootfsDir)
+                    }
+                }
+            } else {
+                appendLog("[ERROR] Unknown archive format: $archiveName")
+                _rootfsError.value = "Unknown rootfs format"
+                return@withContext
             }
+
             copyBundledSdk()
             copyBundledSampleExtensions()
+            copyBundledSampleScripts()
             File(rootfsDir, "root/extensions").mkdirs()
             File(rootfsDir, "root/scripts").mkdirs()
             File(rootfsDir, "root/profile").mkdirs()
@@ -112,6 +123,33 @@ class ProcessManager(private val context: Context) {
             appendLog("[SYSTEM] Rootfs extracted and ready!")
         } catch (e: Exception) {
             appendLog("[ERROR] Rootfs extraction failed: ${e.message}")
+        }
+    }
+
+    private fun _extractTarEntries(tar: TarArchiveInputStream, rootfsDir: File) {
+        var entry = tar.nextTarEntry
+        while (entry != null) {
+            val outFile = File(rootfsDir, entry.name)
+            if (entry.isDirectory) {
+                outFile.mkdirs()
+            } else if (entry.isSymbolicLink) {
+                outFile.parentFile?.mkdirs()
+                if (outFile.exists()) outFile.delete()
+                runCatching { Os.symlink(entry.linkName, outFile.absolutePath) }
+            } else if (entry.isLink) {
+                val target = File(rootfsDir, entry.linkName)
+                outFile.parentFile?.mkdirs()
+                if (target.exists()) {
+                    runCatching { Os.link(target.absolutePath, outFile.absolutePath) }
+                }
+            } else {
+                outFile.parentFile?.mkdirs()
+                FileOutputStream(outFile).use { out -> tar.copyTo(out) }
+                if ((entry.mode and 0b001_000_000) != 0) {
+                    outFile.setExecutable(true, false)
+                }
+            }
+            entry = tar.nextTarEntry
         }
     }
 
@@ -139,6 +177,18 @@ class ProcessManager(private val context: Context) {
                     File(appDest, fileName).writeBytes(bytes)
                     File(rootfsDest, fileName).writeBytes(bytes)
                 }
+            }
+        }
+    }
+
+    private fun copyBundledSampleScripts() {
+        val scriptNames = context.assets.list("sample_scripts") ?: return
+        val rootfsScriptsDir = File(rootfsDir, "root/scripts").apply { mkdirs() }
+        for (scriptName in scriptNames) {
+            context.assets.open("sample_scripts/$scriptName").use { inp ->
+                File(rootfsScriptsDir, scriptName).outputStream().use { out -> inp.copyTo(out) }
+                // Make executable
+                rootfsScriptsDir.listFiles()?.lastOrNull()?.setExecutable(true, false)
             }
         }
     }
