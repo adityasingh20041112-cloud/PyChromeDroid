@@ -1,5 +1,9 @@
 package com.app.pychromedroid.ui.screens
 
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,8 +55,11 @@ import com.app.pychromedroid.storage.ScriptRepository
 import com.app.pychromedroid.ui.components.ConsolePanel
 import com.app.pychromedroid.ui.components.SimpleCodeEditor
 import com.app.pychromedroid.ui.components.VncSurfaceView
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.zip.ZipInputStream
 
 @Composable
 fun WorkspaceScreen(
@@ -59,16 +67,23 @@ fun WorkspaceScreen(
     modifier: Modifier = Modifier
 ) {
     val processManager = service.processManager
-    val logHistory = remember { mutableListOf<String>() }
-    val latestLog by processManager.logs.collectAsState(initial = "")
-    LaunchedEffect(latestLog) {
-        if (latestLog.isNotEmpty()) {
-            logHistory.add(latestLog)
-        }
-    }
+    val logs by processManager.logs.collectAsState()
+    val isRootfsReady by processManager.isRootfsReady.collectAsState()
+    val isCdpReady by service.cdpMonitor.isReady.collectAsState()
 
-    val activeTab = remember { mutableStateOf(0) } // 0: Browser, 1: Scripts, 2: Extensions, 3: Console
-    val scriptCode = remember { mutableStateOf("") }
+    val activeTab = remember { mutableStateOf(0) } // 0: Browser, 1: Scripts, 2: Extensions, 3: Logs
+    val scriptCode = remember {
+        mutableStateOf(
+            """
+            from pychromedroid.browser import AppBrowser
+            from pychromedroid.android_bridge import app_log
+
+            with AppBrowser() as app:
+                app.goto("https://example.com")
+                app_log(f"Loaded: {app.title}")
+            """.trimIndent()
+        )
+    }
     val selectedScript = remember { mutableStateOf<String?>(null) }
 
     val scriptRepo = service.scriptRepository ?: return
@@ -84,7 +99,6 @@ fun WorkspaceScreen(
             .fillMaxSize()
             .background(Color(0xFF0D1117))
     ) {
-        // Top Tab Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -100,33 +114,42 @@ fun WorkspaceScreen(
             TabButton("Logs", 3, activeTab, Icons.Default.Info, Modifier.weight(1f))
         }
 
-        // Content Area
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
             when (activeTab.value) {
-                0 -> BrowserTab(processManager, extRepo)
-                1 -> ScriptsTab(scriptRepo, scriptCode, selectedScript, service)
-                2 -> ExtensionsTab(extRepo)
-                3 -> ConsoleTab(logHistory.toList())
+                0 -> BrowserTab(processManager, extRepo, isRootfsReady, isCdpReady)
+                1 -> ScriptsTab(scriptRepo, scriptCode, selectedScript, service, isRootfsReady) {
+                    activeTab.value = 3
+                }
+                2 -> ExtensionsTab(extRepo, processManager)
+                3 -> ConsolePanel(processManager.logs, onClear = { processManager.clearLogs() })
             }
         }
 
-        // Status bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
                 .background(Color(0xFF161B22))
                 .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Ready",
-                fontSize = 12.sp,
-                color = Color.Gray
+                text = logs.lastOrNull() ?: "Ready",
+                fontSize = 11.sp,
+                color = Color.Gray,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (isCdpReady) "CDP: ON" else if (isRootfsReady) "Ready" else "Extracting...",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isCdpReady) Color(0xFF7EE787) else Color(0xFFD29922)
             )
         }
     }
@@ -162,56 +185,60 @@ fun TabButton(
 @Composable
 fun BrowserTab(
     processManager: ProcessManager,
-    extRepo: ExtensionRepository
+    extRepo: ExtensionRepository,
+    isRootfsReady: Boolean,
+    isCdpReady: Boolean
 ) {
-    val isRunning = remember { mutableStateOf(false) }
+    val isRunning by processManager.isBrowserRunning.collectAsState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .padding(12.dp)
     ) {
         AndroidView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .background(Color.Black),
-            factory = { ctx ->
-                VncSurfaceView(ctx).apply {
-                    setTouchListener { _, _, _ -> }
-                }
-            }
+            factory = { ctx -> VncSurfaceView(ctx) }
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
                 onClick = {
-                    if (!isRunning.value) {
-                        processManager.startBrowser(extRepo.getExtensionPathsInRootfs())
-                        isRunning.value = true
-                    }
+                    processManager.startBrowser(extRepo.getExtensionPathsInRootfs())
                 },
+                enabled = isRootfsReady && !isRunning,
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRunning.value) Color.Gray else Color(0xFF238636)
+                    containerColor = Color(0xFF238636),
+                    disabledContainerColor = Color(0xFF21262D)
                 )
             ) {
-                Text(if (isRunning.value) "Running" else "Start Browser", fontWeight = FontWeight.Bold)
+                Text(
+                    text = when {
+                        !isRootfsReady -> "Extracting..."
+                        isCdpReady -> "Browser Active"
+                        isRunning -> "Starting..."
+                        else -> "Start Browser"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
             Button(
-                onClick = {
-                    if (isRunning.value) {
-                        processManager.stopBrowser()
-                        isRunning.value = false
-                    }
-                },
+                onClick = { processManager.stopBrowser() },
+                enabled = isRunning,
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDA3633))
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFDA3633),
+                    disabledContainerColor = Color(0xFF21262D)
+                )
             ) {
                 Text("Stop Browser", fontWeight = FontWeight.Bold)
             }
@@ -224,9 +251,12 @@ fun ScriptsTab(
     scriptRepo: ScriptRepository,
     scriptCode: MutableState<String>,
     selectedScript: MutableState<String?>,
-    service: AutomationService
+    service: AutomationService,
+    isRootfsReady: Boolean,
+    onSwitchToLogs: () -> Unit
 ) {
     val scripts by scriptRepo.scripts.collectAsState(initial = emptyList())
+    val isPythonRunning by service.processManager.isPythonRunning.collectAsState()
     val scope = rememberCoroutineScope()
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -235,31 +265,31 @@ fun ScriptsTab(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            // Script List
             Card(
                 modifier = Modifier
-                    .weight(0.4f)
+                    .weight(0.35f)
                     .fillMaxSize()
-                    .padding(12.dp),
+                    .padding(8.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp)
+                        .padding(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Scripts", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Scripts", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         IconButton(onClick = {
                             scope.launch {
                                 val newName = "script_${scripts.size + 1}.py"
-                                scriptRepo.saveScript(newName, "# New PyChromeDroid script\n")
+                                val starter = "from pychromedroid.browser import AppBrowser\nfrom pychromedroid.android_bridge import app_log\n\napp_log('Hello from $newName')\n"
+                                scriptRepo.saveScript(newName, starter)
                                 selectedScript.value = newName
-                                scriptCode.value = "# New PyChromeDroid script\n"
+                                scriptCode.value = starter
                             }
                         }) {
                             Icon(Icons.Default.Add, contentDescription = "New Script", tint = Color.White)
@@ -268,7 +298,7 @@ fun ScriptsTab(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = 12.dp)
+                            .padding(top = 6.dp)
                     ) {
                         scripts.forEach { scriptFile ->
                             val isSelected = selectedScript.value == scriptFile.name
@@ -280,74 +310,91 @@ fun ScriptsTab(
                                         selectedScript.value = scriptFile.name
                                         scriptCode.value = scriptFile.readText()
                                     }
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.List, contentDescription = null, tint = Color.Gray)
                                 Text(
                                     scriptFile.name,
                                     color = Color.White,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(start = 8.dp)
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            scriptRepo.deleteScript(scriptFile.name)
+                                            if (selectedScript.value == scriptFile.name) {
+                                                selectedScript.value = null
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Gray)
+                                }
                             }
                         }
                         if (scripts.isEmpty()) {
-                            Text(
-                                "No scripts yet. Tap + to create one.",
-                                color = Color.Gray,
-                                fontSize = 13.sp,
-                                modifier = Modifier.padding(top = 16.dp)
-                            )
+                            Text("Tap + or Save", color = Color.Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                         }
                     }
                 }
             }
 
-            // Editor
             Card(
                 modifier = Modifier
-                    .weight(0.6f)
+                    .weight(0.65f)
                     .fillMaxSize()
-                    .padding(12.dp),
+                    .padding(8.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF161B22))
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            selectedScript.value ?: "No script selected",
+                            selectedScript.value ?: "unsaved.py",
                             color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val name = selectedScript.value ?: "script_${scripts.size + 1}.py"
+                                    scriptRepo.saveScript(name, scriptCode.value)
+                                    selectedScript.value = name
+                                    service.processManager.appendLog("[SYSTEM] Saved $name")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636))
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null)
+                            Text("Save", fontSize = 11.sp)
+                        }
+                        if (isPythonRunning) {
                             Button(
-                                onClick = {
-                                    selectedScript.value?.let { name ->
-                                        scope.launch {
-                                            scriptRepo.saveScript(name, scriptCode.value)
-                                        }
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF238636))
+                                onClick = { service.processManager.stopPython() },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDA3633))
                             ) {
-                                Icon(Icons.Default.Check, contentDescription = null)
-                                Text("Save")
+                                Text("Stop", fontSize = 11.sp)
                             }
+                        } else {
                             Button(
                                 onClick = {
                                     service.processManager.runPythonScript(scriptCode.value)
+                                    onSwitchToLogs()
                                 },
+                                enabled = isRootfsReady,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD29922))
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Text("Run")
+                                Text("Run", fontSize = 11.sp)
                             }
                         }
                     }
@@ -356,7 +403,7 @@ fun ScriptsTab(
                         onCodeChange = { scriptCode.value = it },
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(12.dp)
+                            .padding(8.dp)
                     )
                 }
             }
@@ -365,9 +412,72 @@ fun ScriptsTab(
 }
 
 @Composable
-fun ExtensionsTab(extRepo: ExtensionRepository) {
+fun ExtensionsTab(extRepo: ExtensionRepository, processManager: ProcessManager) {
     val extensions by extRepo.extensions.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    val docId = DocumentsContract.getTreeDocumentId(treeUri)
+                    val extName = docId.substringAfterLast('/').substringAfterLast(':').ifBlank { "ext_${System.currentTimeMillis()}" }
+                    val tempDir = File(context.cacheDir, "ext_import/$extName").apply {
+                        if (exists()) deleteRecursively()
+                        mkdirs()
+                    }
+                    copyDocumentTree(context, treeUri, docId, tempDir)
+                    extRepo.addExtension(tempDir)
+                    val rootfsExt = File(processManager.getRootfsExtensionsDir(), extName)
+                    if (rootfsExt.exists()) rootfsExt.deleteRecursively()
+                    tempDir.copyRecursively(rootfsExt, overwrite = true)
+                    processManager.appendLog("[SYSTEM] Loaded extension folder: $extName")
+                }
+            }
+        }
+    }
+
+    val zipPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { zipUri: Uri? ->
+        if (zipUri != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    val extName = "ext_${System.currentTimeMillis()}"
+                    val tempDir = File(context.cacheDir, "ext_import/$extName").apply {
+                        if (exists()) deleteRecursively()
+                        mkdirs()
+                    }
+                    context.contentResolver.openInputStream(zipUri)?.use { inp ->
+                        ZipInputStream(inp).use { zis ->
+                            var entry = zis.nextEntry
+                            while (entry != null) {
+                                val outFile = File(tempDir, entry.name)
+                                if (outFile.canonicalPath.startsWith(tempDir.canonicalPath)) {
+                                    if (entry.isDirectory) {
+                                        outFile.mkdirs()
+                                    } else {
+                                        outFile.parentFile?.mkdirs()
+                                        outFile.outputStream().use { out -> zis.copyTo(out) }
+                                    }
+                                }
+                                zis.closeEntry()
+                                entry = zis.nextEntry
+                            }
+                        }
+                    }
+                    extRepo.addExtension(tempDir)
+                    val rootfsExt = File(processManager.getRootfsExtensionsDir(), extName)
+                    if (rootfsExt.exists()) rootfsExt.deleteRecursively()
+                    tempDir.copyRecursively(rootfsExt, overwrite = true)
+                    processManager.appendLog("[SYSTEM] Loaded extension ZIP: $extName")
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -379,17 +489,21 @@ fun ExtensionsTab(extRepo: ExtensionRepository) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Chrome Extensions", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Button(onClick = { /* Folder picker hook */ }) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Text("Load Extension")
+            Text("Chrome Extensions", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { zipPicker.launch("application/zip") }) {
+                    Text("Load .zip", fontSize = 12.sp)
+                }
+                Button(onClick = { folderPicker.launch(null) }) {
+                    Text("Folder", fontSize = 12.sp)
+                }
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         if (extensions.isEmpty()) {
             Text(
-                "No extensions loaded. Tap 'Load Extension' to add an unpacked Chrome extension folder.",
+                "No extensions loaded. Tap 'Load .zip' (recommended on Android 13) or 'Folder' to add an unpacked Chrome extension.",
                 color = Color.Gray,
                 modifier = Modifier.padding(top = 16.dp)
             )
@@ -416,12 +530,13 @@ fun ExtensionsTab(extRepo: ExtensionRepository) {
                                 Icon(Icons.Default.Settings, contentDescription = null, tint = Color(0xFF58A6FF))
                                 Column {
                                     Text(extDir.name, color = Color.White, fontWeight = FontWeight.Medium)
-                                    Text("Loaded in browser profile", color = Color.Gray, fontSize = 12.sp)
+                                    Text("Ready for Chromium", color = Color.Gray, fontSize = 12.sp)
                                 }
                             }
                             IconButton(onClick = {
                                 scope.launch {
                                     extRepo.deleteExtension(extDir.name)
+                                    File(processManager.getRootfsExtensionsDir(), extDir.name).deleteRecursively()
                                 }
                             }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color.Gray)
@@ -434,11 +549,28 @@ fun ExtensionsTab(extRepo: ExtensionRepository) {
     }
 }
 
-@Composable
-fun ConsoleTab(logs: List<String>) {
-    val logFlow = remember { MutableStateFlow(logs) }
-    LaunchedEffect(logs) {
-        logFlow.value = logs
+private fun copyDocumentTree(context: android.content.Context, treeUri: Uri, parentDocId: String, destDir: File) {
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+    val projection = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE
+    )
+    context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+        while (cursor.moveToNext()) {
+            val childId = cursor.getString(0)
+            val name = cursor.getString(1)
+            val mime = cursor.getString(2)
+            val target = File(destDir, name)
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                target.mkdirs()
+                copyDocumentTree(context, treeUri, childId, target)
+            } else {
+                val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                context.contentResolver.openInputStream(fileUri)?.use { inp ->
+                    target.outputStream().use { out -> inp.copyTo(out) }
+                }
+            }
+        }
     }
-    ConsolePanel(logFlow, modifier = Modifier.fillMaxSize())
 }
