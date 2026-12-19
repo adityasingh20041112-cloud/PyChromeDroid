@@ -35,6 +35,8 @@ jobs:
           cd scripts
           chmod +x setup_rootfs.sh
           sudo ./setup_rootfs.sh
+          sudo rm -rf alpine-arm64
+          sudo chown -R $USER:$USER ../app/src/main/assets/rootfs-arm64.tar.gz
 
       - name: Set up Gradle 8.5
         uses: gradle/actions/setup-gradle@v4
