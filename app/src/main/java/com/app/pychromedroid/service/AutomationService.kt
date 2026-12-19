@@ -9,6 +9,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import com.app.pychromedroid.bridge.CdpClientMonitor
 import com.app.pychromedroid.bridge.LocalApiServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,8 @@ class AutomationService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var processManager: ProcessManager
+        private set
+    lateinit var cdpMonitor: CdpClientMonitor
         private set
     private lateinit var apiServer: LocalApiServer
     private var wakeLock: PowerManager.WakeLock? = null
@@ -43,8 +46,18 @@ class AutomationService : Service() {
         wakeLock?.acquire(6 * 60 * 60 * 1000L)
 
         processManager = ProcessManager(this)
+        cdpMonitor = CdpClientMonitor(9222).also { it.startMonitoring(scope) }
         apiServer = LocalApiServer(8765) { event, payload ->
-            // Events will be forwarded via broadcast or flow
+            when (event) {
+                "log" -> {
+                    val msg = payload.optString("message", "")
+                    if (msg.isNotEmpty()) processManager.appendLog("[APP] $msg")
+                }
+                "pause" -> {
+                    val reason = payload.optString("reason", "Paused")
+                    processManager.appendLog("[PAUSED] $reason")
+                }
+            }
         }
         apiServer.start()
 
