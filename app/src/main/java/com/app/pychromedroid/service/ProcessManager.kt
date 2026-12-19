@@ -66,15 +66,19 @@ class ProcessManager(private val context: Context) {
 
         // Check for .tar.gz first (GitHub Actions build output)
         try {
-            assetStream = runCatching { context.assets.open(archiveName) }.getOrNull()
-        } catch {}
+            assetStream = context.assets.open(archiveName)
+        } catch (_: Exception) {
+            assetStream = null
+        }
 
         // Fallback to .tar (uncompressed, ~750MB as built locally)
         if (assetStream == null) {
             archiveName = "rootfs-arm64.tar"
             try {
-                assetStream = runCatching { context.assets.open(archiveName) }.getOrNull()
-            } catch {}
+                assetStream = context.assets.open(archiveName)
+            } catch (_: Exception) {
+                assetStream = null
+            }
         }
 
         if (assetStream == null) {
